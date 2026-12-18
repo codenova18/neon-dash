@@ -1,0 +1,229 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEON DASH - Cyber Runner</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#070b1b;color:white;font-family:Arial,sans-serif;text-align:center}
+main{width:min(960px,96%);margin:25px auto}
+h1{font-size:40px;letter-spacing:5px;color:#42f5ff;text-shadow:0 0 20px #00dfff}
+h1 span{color:#ff3dcb}
+.gamebox{position:relative;border:2px solid #245a7a;border-radius:15px;overflow:hidden;box-shadow:0 0 30px #00dfff55}
+canvas{display:block;width:100%;height:auto}
+.hud{position:absolute;top:12px;left:18px;right:18px;display:flex;justify-content:space-between;pointer-events:none;letter-spacing:2px}
+.hud strong{display:block;font-size:24px}
+.overlay{position:absolute;inset:0;background:#05091acb;display:grid;place-items:center;padding:20px}
+.hidden{display:none}
+.panel h2{font-size:38px;color:#42f5ff;text-shadow:0 0 15px #42f5ff}
+.panel p{line-height:1.6}
+button{background:linear-gradient(90deg,#21dff5,#a63dff);border:0;border-radius:30px;padding:14px 30px;font-weight:bold;letter-spacing:2px;cursor:pointer}
+.controls{color:#aeefff;margin:15px}
+</style>
+</head>
+<body>
+<main>
+<h1>NEON <span>DASH</span></h1>
+<p>CYBER CITY SURVIVAL RUN</p>
+<div class="gamebox">
+<canvas id="game" width="960" height="540"></canvas>
+<div class="hud">
+<div>SCORE<strong id="score">0000</strong></div>
+<div>BEST<strong id="best">0000</strong><small id="level">LEVEL 01</small></div>
+</div>
+<div class="overlay" id="start">
+<div class="panel">
+<h2>READY TO RUN?</h2>
+<p>Dodge laser barriers, jump over obstacles and collect energy orbs!</p>
+<button id="startBtn">START GAME</button>
+</div>
+</div>
+<div class="overlay hidden" id="over">
+<div class="panel">
+<h2>SYSTEM CRASH</h2>
+<p id="finalScore"></p>
+<button id="retryBtn">RUN AGAIN</button>
+</div>
+</div>
+</div>
+<p class="controls">SPACE / ↑ JUMP &nbsp; • &nbsp; ↓ SLIDE &nbsp; • &nbsp; TAP TO JUMP</p>
+</main>
+<script>
+(()=>{
+const c=document.getElementById("game"),ctx=c.getContext("2d");
+const W=960,H=540,floor=438;
+const scoreEl=document.getElementById("score");
+const bestEl=document.getElementById("best");
+const levelEl=document.getElementById("level");
+const start=document.getElementById("start");
+const over=document.getElementById("over");
+let best=Number(localStorage.getItem("neonDashBest")||0);
+let score=0,speed=6,frame=0,offset=0,running=false;
+let obstacles=[],orbs=[],particles=[];
+bestEl.textContent=String(best).padStart(4,"0");
+const player={x:145,y:380,w:38,h:58,vy:0,onGround:true,slide:0};
+
+function burst(x,y,color,n){
+ for(let i=0;i<n;i++)
+ particles.push({x,y,vx:(Math.random()-.5)*7,
+ vy:(Math.random()-.5)*7,life:25,color});
+}
+function rect(x,y,w,h,color,glow=0){
+ ctx.save();ctx.shadowBlur=glow;ctx.shadowColor=color;
+ ctx.fillStyle=color;ctx.fillRect(x,y,w,h);ctx.restore();
+}
+function background(){
+ let g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,"#080e2b");g.addColorStop(1,"#111738");
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ for(let i=0;i<55;i++){
+ ctx.fillStyle="#b8eaff";ctx.globalAlpha=.4;
+ ctx.fillRect((i*173+40)%W,(i*71+23)%280,2,2);
+ }ctx.globalAlpha=1;
+ for(let layer=0;layer<2;layer++){
+ let bw=layer?68:48,shift=(offset*(layer?.25:.48))%(bw+8);
+ for(let x=-bw-shift;x<W+bw;x+=bw+8){
+ let seed=Math.abs(Math.floor((x+shift)/(bw+8))*17+layer*31);
+ let bh=(layer?100:150)+(seed*37%120),y=floor-bh;
+ ctx.fillStyle=layer?"#111d42":"#0b1532";
+ ctx.fillRect(x,y,bw,bh);
+ for(let wy=y+14;wy<floor-10;wy+=19)
+ for(let wx=x+10;wx<x+bw-7;wx+=15){
+ if((wx+wy+seed)%3!==0){
+ ctx.fillStyle="#28618b";ctx.fillRect(wx,wy,5,8);
+ }}
+ if(seed%3===0)rect(x+bw*.48,y-13,3,13,"#ff3dcb",8);
+ }}
+ ctx.fillStyle="#090d20";ctx.fillRect(0,floor,W,H-floor);
+ rect(0,floor,W,3,"#42f5ff",16);
+ ctx.strokeStyle="#1a3a60";ctx.lineWidth=2;
+ for(let i=0;i<14;i++){
+ let x=((i*100-offset*1.8)%1200+1200)%1200-100;
+ ctx.beginPath();ctx.moveTo(x,floor);ctx.lineTo(x-100,H);ctx.stroke();
+ }
+}
+function drawPlayer(){
+ let h=player.slide>0?30:player.h;
+ let y=player.slide>0?floor-h:player.y;
+ ctx.save();ctx.shadowBlur=22;ctx.shadowColor="#42f5ff";
+ ctx.fillStyle="#42f5ff";ctx.beginPath();
+ ctx.roundRect(player.x,y+13,player.w,h-13,9);ctx.fill();
+ ctx.fillStyle="#eaffff";ctx.beginPath();
+ ctx.arc(player.x+25,y+10,12,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#101b42";ctx.fillRect(player.x+27,y+7,9,4);
+ ctx.fillStyle="#ff3dcb";ctx.fillRect(player.x+5,y+h-8,12,5);
+ ctx.restore();
+}
+function spawn(){
+ if(frame%Math.max(48,Math.floor(92-speed*3))===0){
+ let type=Math.random()<.55?"block":"bar";
+ let h=type==="block"?38+Math.random()*30:75;
+ obstacles.push({x:W+30,y:floor-h,w:type==="block"?32:22,h,type});
+ }
+ if(frame%105===35){
+ let y=floor-115-Math.random()*95;
+ for(let i=0;i<3;i++)
+ orbs.push({x:W+30+i*37,y:y-Math.sin(i/2)*15,r:9});
+ }
+}
+function draw(){
+ background();
+ obstacles.forEach(o=>{
+ if(o.type==="block"){
+ rect(o.x,o.y,o.w,o.h,"#ff3dcb",20);
+ rect(o.x+5,o.y+5,o.w-10,5,"#ffd5f7",10);
+ }else{
+ rect(o.x,o.y,o.w,o.h,"#ff9d3d",18);
+ rect(o.x-7,o.y+o.h-8,o.w+14,8,"#ffd078",12);
+ }});
+ orbs.forEach(o=>{
+ ctx.save();ctx.shadowBlur=22;ctx.shadowColor="#42f5ff";
+ ctx.strokeStyle="#42f5ff";ctx.lineWidth=4;
+ ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,Math.PI*2);ctx.stroke();
+ ctx.restore();
+ });
+ drawPlayer();
+ particles.forEach(p=>{
+ ctx.globalAlpha=p.life/25;
+ rect(p.x,p.y,4,4,p.color,8);ctx.globalAlpha=1;
+ });
+}
+function collide(a,b){
+ return a.x<b.x+b.w&&a.x+a.w>b.x&&
+ a.y<b.y+b.h&&a.y+a.h>b.y;
+}
+function end(){
+ running=false;
+ if(score>best){
+ best=score;localStorage.setItem("neonDashBest",best);
+ bestEl.textContent=String(best).padStart(4,"0");
+ }
+ document.getElementById("finalScore").textContent=
+ "You scored "+score+" points. Best score: "+best;
+ over.classList.remove("hidden");
+}
+function loop(){
+ if(!running)return;
+ frame++;offset+=speed;score++;
+ speed=Math.min(13,6+score/650);
+ scoreEl.textContent=String(score).padStart(4,"0");
+ levelEl.textContent="LEVEL "+String(1+Math.floor(score/500)).padStart(2,"0");
+ player.vy+=.82;player.y+=player.vy;
+ if(player.y>=floor-player.h){
+ player.y=floor-player.h;player.vy=0;player.onGround=true;
+ }
+ if(player.slide>0)player.slide--;
+ spawn();
+ obstacles.forEach(o=>o.x-=speed);
+ orbs.forEach(o=>o.x-=speed);
+ obstacles=obstacles.filter(o=>o.x+o.w>-20);
+ orbs=orbs.filter(o=>o.x>-20);
+ let ph=player.slide>0?30:player.h;
+ let py=player.slide>0?floor-ph:player.y;
+ for(let o of obstacles){
+ if(collide({x:player.x+5,y:py+5,w:player.w-10,h:ph-8},o)){
+ burst(player.x+20,py+25,"#ff3dcb",22);end();break;
+ }}
+ if(!running){draw();return}
+ orbs=orbs.filter(o=>{
+ if(Math.hypot(o.x-(player.x+20),o.y-(py+ph/2))<26){
+ score+=50;burst(o.x,o.y,"#42f5ff",12);return false;
+ }return true;
+ });
+ particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life--});
+ particles=particles.filter(p=>p.life>0);
+ draw();requestAnimationFrame(loop);
+}
+function reset(){
+ score=0;speed=6;frame=0;offset=0;
+ obstacles=[];orbs=[];particles=[];
+ player.y=floor-player.h;player.vy=0;
+ player.onGround=true;player.slide=0;
+ running=true;start.classList.add("hidden");
+ over.classList.add("hidden");loop();
+}
+function jump(){
+ if(!running)return;
+ if(player.onGround){
+ player.vy=-17;player.onGround=false;
+ burst(player.x+20,player.y+55,"#42f5ff",8);
+ }}
+function slide(){if(running&&player.onGround)player.slide=24}
+document.getElementById("startBtn").onclick=reset;
+document.getElementById("retryBtn").onclick=reset;
+window.addEventListener("keydown",e=>{
+ if(["Space","ArrowUp","ArrowDown"].includes(e.code))e.preventDefault();
+ if(e.code==="Space"||e.code==="ArrowUp")jump();
+ if(e.code==="ArrowDown")slide();
+ if(e.code==="Enter"&&!running)reset();
+});
+c.addEventListener("pointerdown",()=>{
+ if(running)jump();
+});
+background();draw();
+})();
+</script>
+</body>
+</html>
